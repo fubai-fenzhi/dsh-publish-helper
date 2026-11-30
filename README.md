@@ -136,6 +136,24 @@ CI（`.github/workflows/release.yml`）会：
 
 需要仓库 secret `NPM_TOKEN`（granular token，Read and write + Bypass 2FA）。
 
+### Patch 预授权（只升 patch 的文档/修复版不用逐次审批）
+
+发布门默认要求协作室有 `approved` 的发布请求；对**只升 patch** 的版本，加 `patchAuthorized=true` + 一句 `patchReason` 即可自动放行，但**必须先过五项机器可核的检查**（不认口头、不认调用方回执）：
+
+```text
+publish_tag dir=... bump=patch patchAuthorized=true patchReason="README 文档补丁"   # 或 publish_npm
+```
+
+1. **版本必须是紧邻的 patch 步进**：与 npm 上 `latest` 同 major.minor，且 `patch = latest.patch + 1`（跳号不放行，顺带守住「只增不跳」）；
+2. **registry 清单没变**：`type/main/module/exports/bin/engines/dependencies/peerDependencies/optionalDependencies/publishConfig/dsh/sideEffects` 逐字段比对已发布 latest；
+3. **preflight 由门自己跑**（不是信任调用方给的退出码），不 PASS 直接拒；
+4. **tarball 逐文件比对**：门把已发布版本 `npm pack` 到 `~/.dsh/publish-helper/snapshots/<pkg>@<ver>.json` 做基线（首次自动建），再把**本地即将发布的 tarball** 解包逐文件比 sha256——**只允许 `package.json` 的 `version` 字段、根目录 `README*` / `CHANGELOG*` 变化**，其它任何新增/删除/内容变化都拒绝；
+5. **测试由门自己跑**：读 `package.json` 的 `scripts.test` 执行 `npm test`（默认 10 分钟超时），**必须 exit 0**；没有 test 脚本 → 不允许走 patch 预授权。
+
+放行时写一条审计记录到 `~/.dsh/publish-helper-log.json`：`name/version/tag/from/to/reason/changedFiles/preflight/tests(exitCode+tail)/snapshot/packageJsonSha256/by`，工具输出打印 `authorization: patch-preauth (from -> to; reason; ...)`。
+`allowUnapproved=true` 仍可用，但**必须带 `unapprovedReason`**（无理由的例外不可审计，直接报错），输出打印 `authorization: allowUnapproved (exception: ...)`。
+**边界**：minor/major、依赖/入口/权限/数据格式变化一律走正常审批；`patchReason` 是调用方声明，会原样留在审计里；registry 不存 `files`/`scripts` 字段，所以它们靠 tarball 比对而不是字段比对。
+
 ### Trusted Publishing（可选，替代 token）
 
 如果 npm 账号能开 2FA，可在包页面 → **Settings → Trusted publishing** 绑定仓库 + `release.yml`，
