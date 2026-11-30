@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir, homedir, userInfo } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 
 import { auditPackages, npmWhoami } from './lib/audit.mjs';
@@ -18,7 +18,8 @@ import { preflightPackage } from './lib/preflight.mjs';
 import { listReviewQueue, readReviews, saveReview } from './lib/reviews.mjs';
 import { releasePackage } from './lib/release.mjs';
 import { acquireReleaseLock, assertReleaseTag, readPackage } from './lib/release-policy.mjs';
-import { assertReleaseApproved, markReleasePublished } from './lib/coordination.mjs';
+import { markReleasePublished } from './lib/coordination.mjs';
+import { assertReleaseAllowed, authorizationLine } from './lib/release-gate.mjs';
 import { prepareManifest } from './lib/manifest.mjs';
 import { DEFAULT_SUBMISSIONS_REPO, reviewPullRequest, submitPackage } from './lib/submissions.mjs';
 import { DEFAULT_REGISTRY_REPO, forkAndOpenPr, generateEntry } from './lib/publish.mjs';
@@ -395,7 +396,10 @@ export function apply(ctx, rawConfig) {
       otp: { type: 'string', description: 'Optional 2FA one-time code.' },
       force: { type: 'boolean', description: 'Publish even when preflight fails (only after manual review).' },
       allowUntagged: { type: 'boolean', description: 'Explicitly allow publishing without a matching vX.Y.Z tag (exception; logged).' },
-      allowUnapproved: { type: 'boolean', description: 'Explicitly allow publishing without an approved workbench release request (exception; logged).' },
+      patchAuthorized: { type: 'boolean', description: 'Patch pre-authorization: allow when the target is an exact patch step over the published latest, package.json surfaces are unchanged and preflight passes (checked, logged, never a silent exception).' },
+      patchReason: { type: 'string', description: 'Required with patchAuthorized: one line on why this is patch-only (goes into the audit trail).' },
+      allowUnapproved: { type: 'boolean', description: 'Explicitly allow publishing without an approved workbench release request (exception; needs unapprovedReason; logged).' },
+      unapprovedReason: { type: 'string', description: 'Required with allowUnapproved: why this exception is needed (goes into the audit trail).' },
     }, ['dir']),
     output: textOutput,
     async execute(args) {
@@ -407,11 +411,28 @@ export function apply(ctx, rawConfig) {
         token,
         allowUntagged: args.allowUntagged === true,
       });
-      const approved = await assertReleaseApproved({
+      const approved = await assertReleaseAllowed({
         pkg: pkg.name,
         version: pkg.version,
+        dir: String(args.dir),
+        patchAuthorized: args.patchAuthorized === true,
+        patchReason: args.patchReason,
         allowUnapproved: args.allowUnapproved === true,
+        unapprovedReason: args.unapprovedReason,
       });
+      if (approved.authorization !== 'approved') {
+        appendPublishLog({
+          kind: approved.authorization,
+          name: pkg.name,
+          version: pkg.version,
+          tag: args.tag || 'latest',
+          dir: String(args.dir),
+          tool: 'publish_npm',
+          by: userInfo().username,
+          reason: approved.receipt?.reason ?? approved.exceptionReason ?? null,
+          ...(approved.receipt ?? {}),
+        });
+      }
       const lock = acquireReleaseLock({
         path: join(homedir(), '.dsh', 'publish-helper-release.lock'),
         meta: { tool: 'publish_npm', dir: String(args.dir) },
@@ -419,7 +440,7 @@ export function apply(ctx, rawConfig) {
       try {
         const result = await publishDirectory({ dir: args.dir, tag: args.tag, otp: args.otp, force: args.force === true });
         await markReleasePublished({ id: approved.id, pkg: pkg.name, version: pkg.version }).catch(() => {});
-        return { text: `${result.name}@${result.version}\n${result.output || 'published'}` };
+        return { text: `${result.name}@${result.version}\n${authorizationLine(approved)}\n${result.output || 'published'}` };
       } finally {
         lock.release();
       }
@@ -475,7 +496,10 @@ export function apply(ctx, rawConfig) {
       repo: { type: 'string', description: 'Repository as owner/name; defaults to the package.json repository.' },
       bump: { type: 'string', enum: ['patch', 'minor', 'major'], description: 'Version bump (default patch).' },
       version: { type: 'string', description: 'Explicit version instead of a bump.' },
-      allowUnapproved: { type: 'boolean', description: 'Explicitly allow releasing without an approved workbench request (exception; logged).' },
+      patchAuthorized: { type: 'boolean', description: 'Patch pre-authorization: allow when the target is an exact patch step over the published latest, package.json surfaces are unchanged and preflight passes (checked + logged).' },
+      patchReason: { type: 'string', description: 'Required with patchAuthorized: one line on why this is patch-only (audit trail).' },
+      allowUnapproved: { type: 'boolean', description: 'Explicitly allow releasing without an approved workbench request (exception; needs unapprovedReason; logged).' },
+      unapprovedReason: { type: 'string', description: 'Required with allowUnapproved: why this exception is needed (audit trail).' },
     }, ['dir']),
     output: textOutput,
     async execute(args) {
@@ -487,6 +511,7 @@ export function apply(ctx, rawConfig) {
       });
       try {
         let approvedId = null;
+        let authorization = null;
         const result = await releasePackage({
           dir: args.dir,
           token,
@@ -494,18 +519,36 @@ export function apply(ctx, rawConfig) {
           bump: args.bump ?? 'patch',
           version: args.version,
           beforeRelease: async ({ name, version }) => {
-            const approved = await assertReleaseApproved({
+            const approved = await assertReleaseAllowed({
               pkg: name,
               version,
+              dir: String(args.dir),
+              patchAuthorized: args.patchAuthorized === true,
+              patchReason: args.patchReason,
               allowUnapproved: args.allowUnapproved === true,
+              unapprovedReason: args.unapprovedReason,
             });
             approvedId = approved.id ?? null;
+            authorization = approved;
+            if (approved.authorization !== 'approved') {
+              appendPublishLog({
+                kind: approved.authorization,
+                name,
+                version,
+                tag: `v${version}`,
+                dir: String(args.dir),
+                tool: 'publish_tag',
+                by: userInfo().username,
+                reason: approved.receipt?.reason ?? approved.exceptionReason ?? null,
+                ...(approved.receipt ?? {}),
+              });
+            }
           },
         });
         const released = readPackage(String(args.dir));
         await markReleasePublished({ id: approvedId, pkg: released.name, version: released.version }).catch(() => {});
         return {
-          text: `released ${result.repo} ${result.tag}\ncommit: ${result.commit.slice(0, 7)}\nCI 已触发；staging 版本需要在 npm 页面 Approve`,
+          text: `released ${result.repo} ${result.tag}\ncommit: ${result.commit.slice(0, 7)}\n${authorizationLine(authorization)}\nCI 已触发；staging 版本需要在 npm 页面 Approve`,
         };
       } finally {
         lock.release();
@@ -817,11 +860,28 @@ export function apply(ctx, rawConfig) {
           allowUntagged: body?.allowUntagged === true,
         });
         const pkg = readPackage(String(body?.dir ?? ''));
-        const approved = await assertReleaseApproved({
+        const approved = await assertReleaseAllowed({
           pkg: pkg.name,
           version: pkg.version,
+          dir: String(body?.dir ?? ''),
+          patchAuthorized: body?.patchAuthorized === true,
+          patchReason: body?.patchReason,
           allowUnapproved: body?.allowUnapproved === true,
+          unapprovedReason: body?.unapprovedReason,
         });
+        if (approved.authorization !== 'approved') {
+          appendPublishLog({
+            kind: approved.authorization,
+            name: pkg.name,
+            version: pkg.version,
+            tag: body?.tag || 'latest',
+            dir: String(body?.dir ?? ''),
+            tool: 'panel',
+            by: userInfo().username,
+            reason: approved.receipt?.reason ?? approved.exceptionReason ?? null,
+            ...(approved.receipt ?? {}),
+          });
+        }
         const lock = acquireReleaseLock({
           path: join(homedir(), '.dsh', 'publish-helper-release.lock'),
           meta: { tool: 'panel', dir: String(body?.dir ?? '') },
