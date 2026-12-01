@@ -13,6 +13,7 @@ DSH 插件上架 / 发布 / 撤回助手：发现、检查、生成 entry、开 
 - `docs/plugin-vs-skill.md`：插件 vs 技能选型一页指南
 - `docs/ecosystem.md`：**生态定位**——插件配技能一套、互操作约定、token 账、交付清单
 - `docs/trusted-publishing.md`：**不共享凭证的代发方式**（npm Trusted Publisher / OIDC）
+- `docs/preflight-onepager-sample.pdf`：**发布体检一页样本**（publish_preflight 输出示例：4 个 check id 的修法）
 
 `publish_workflow` 默认写 **trusted publishing** 工作流（GitHub OIDC，无需长期 token）；需要 secret 时传 `mode: "token"`。
 
@@ -210,3 +211,13 @@ node bin/publish-helper.mjs workflow ./my-plugin
 | `catalog` | 已进入 format-1 市场索引（npm 元数据可能滞后，单独提示） |
 
 `catalog` 不计入整体 `ok`，因为它依赖注册表的每日构建。
+
+<!-- common-service-section:start -->
+## 需要帮助？
+
+- **遇到问题怎么提问**：请写清插件版本、你执行的命令、完整报错；有截图更好。
+- **能提供什么**：发版体检（只出报告与会被拒项清单）、协作室搭建与用法答疑。
+- **不提供什么**：不代注册账号、不碰凭据与密钥、不承诺过门或上架；收款方式未定前只收意向。
+
+（本段为统一模板，包内信息以各自 README 为准。）
+<!-- common-service-section:end -->
