@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { checkPlugin, repositoryMatches, resolveRepo, searchTopic } from '../lib/discover.mjs';
+import { checkPlugin, registryEntry, repositoryMatches, resolveRepo, searchTopic } from '../lib/discover.mjs';
 
 function response(status, data) {
   return { status, ok: status >= 200 && status < 300, async json() { return data; }, async text() { return JSON.stringify(data); } };
 }
+
+test('registryEntry matches scoped npm name via entry.npm', async () => {
+  const fake = async () => response(200, [
+    { name: 'dsh-qqmail', npm: '@fubai-fenzhi/dsh-qqmail', version: '0.2.1' },
+    { name: 'dsh-gate', npm: null, version: null },
+  ]);
+  const hit = await registryEntry({ name: '@fubai-fenzhi/dsh-qqmail', fetchImpl: fake });
+  assert.equal(hit.name, 'dsh-qqmail');
+  assert.equal(await registryEntry({ name: '@fubai-fenzhi/dsh-nope', fetchImpl: fake }), null);
+});
 
 test('repositoryMatches accepts git+ and .git forms', () => {
   assert.equal(repositoryMatches('git+https://github.com/o/r.git', 'o/r'), true);
