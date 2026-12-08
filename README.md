@@ -2,6 +2,10 @@
 
 DSH 插件上架 / 发布 / 撤回助手：发现、检查、生成 entry、开 PR、一键发布 npm、按版本撤回。
 
+## 最近更新
+
+- **0.24.1** · 2026-12-09 · 修 `publish_check` 假阴性：`registryEntry` 同时匹配 `entry.name`（repo 名）与 `entry.npm`（scoped npm 名）；qqmail / session-admin / gate 不再误判「未收录」。
+
 ## 自带技能
 
 插件在运行时注册 **`publish-release`** 技能（按需加载，不占常驻 token）：preflight → 收录检查 → 建仓库 → npm 发布（staging 审核）→ entry/PR → 撤回。含 BOM、占名、stale fork、2FA 限制等坑。
