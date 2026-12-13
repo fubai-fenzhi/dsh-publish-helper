@@ -4,6 +4,7 @@ DSH 插件上架 / 发布 / 撤回助手：发现、检查、生成 entry、开 
 
 ## 最近更新
 
+- **0.25.1** · 2026-12-13 · `platform_check` zip 分隔符改为**中央目录解析**（不再用 `tar -tf`，Windows tar 会把 `` 归一成 `/` 造成假 PASS）；补真实 bad/clean zip 回归测试（5 条）。
 - **0.25.0** · 2026-12-13 · 新增 `platform_check(dir)`：扫 zip 反斜杠、npm/WorkBuddy/虾评/TRAE 字段长度、内部词/敏感词；修 `gate_check` role_boundary：`temporaryTakeover=true` 且 `handoff` 非空时放行（D-058 代执行例外）。
 - **0.24.2** · 2026-12-13 · 修正 release 状态：`publish_tag` 只打 tag，不再调用 `markReleasePublished`；只有 `publish_npm` 成功后才把 release 标为 published，避免先 tag 把 npm 挡住。
 - **0.24.1** · 2026-12-09 · 修 `publish_check` 假阴性：`registryEntry` 同时匹配 `entry.name`（repo 名）与 `entry.npm`（scoped npm 名）；qqmail / session-admin / gate 不再误判「未收录」。
