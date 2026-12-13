@@ -15,6 +15,7 @@ import { inboxDir, intakeZip, listInbox } from './lib/intake.mjs';
 import { npmrcLine, publishArgs, recallArgs } from './lib/npm.mjs';
 import { DEFAULT_ORG, orgArgs } from './lib/org.mjs';
 import { preflightPackage } from './lib/preflight.mjs';
+import { platformCheck, platformCheckText } from './lib/platform-check.mjs';
 import { listReviewQueue, readReviews, saveReview } from './lib/reviews.mjs';
 import { releasePackage } from './lib/release.mjs';
 import { acquireReleaseLock, assertReleaseTag, readPackage } from './lib/release-policy.mjs';
@@ -446,6 +447,20 @@ export function apply(ctx, rawConfig) {
       }
     },
     presentCall: present('Publish package to npm'),
+  });
+
+  ctx.tools.register({
+    name: 'platform_check',
+    description: 'Check a package directory or zip for cross-platform publishing: backslash zip entries, per-platform field lengths (npm/WorkBuddy/虾评/TRAE), and internal/sensitive words. Read-only; returns PASS/FAIL with a list.',
+    parameters: objectSchema({
+      dir: { type: 'string', description: 'Absolute package directory or .zip path.' },
+    }, ['dir']),
+    output: textOutput,
+    async execute(args) {
+      const report = platformCheck(String(args.dir ?? '').trim());
+      return { text: platformCheckText(report) };
+    },
+    presentCall: present('检查多平台包'),
   });
 
   ctx.tools.register({
