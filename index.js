@@ -490,7 +490,7 @@ export function apply(ctx, rawConfig) {
 
   ctx.tools.register({
     name: 'publish_tag',
-    description: 'Bump the package version, upload the directory to its GitHub repository and create a vX.Y.Z tag to trigger the release workflow.',
+    description: 'Bump the package version, upload the directory to its GitHub repository and create a vX.Y.Z tag. The tag is a version marker only: it does NOT mark the release published; publish_npm does that after a successful npm publish.',
     parameters: objectSchema({
       dir: { type: 'string', description: 'Absolute package directory.' },
       repo: { type: 'string', description: 'Repository as owner/name; defaults to the package.json repository.' },
@@ -510,7 +510,6 @@ export function apply(ctx, rawConfig) {
         meta: { tool: 'publish_tag', dir: String(args.dir) },
       });
       try {
-        let approvedId = null;
         let authorization = null;
         const result = await releasePackage({
           dir: args.dir,
@@ -528,7 +527,6 @@ export function apply(ctx, rawConfig) {
               allowUnapproved: args.allowUnapproved === true,
               unapprovedReason: args.unapprovedReason,
             });
-            approvedId = approved.id ?? null;
             authorization = approved;
             if (approved.authorization !== 'approved') {
               appendPublishLog({
@@ -545,8 +543,6 @@ export function apply(ctx, rawConfig) {
             }
           },
         });
-        const released = readPackage(String(args.dir));
-        await markReleasePublished({ id: approvedId, pkg: released.name, version: released.version }).catch(() => {});
         return {
           text: `released ${result.repo} ${result.tag}\ncommit: ${result.commit.slice(0, 7)}\n${authorizationLine(authorization)}\nCI 已触发；staging 版本需要在 npm 页面 Approve`,
         };
