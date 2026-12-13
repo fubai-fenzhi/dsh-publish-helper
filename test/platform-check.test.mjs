@@ -1,10 +1,61 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { platformCheck } from '../lib/platform-check.mjs';
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Minimal stored ZIP writer: enough to prove central-directory separator parsing. */
+function makeZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const data = Buffer.from(entry.data ?? 'x', 'utf8');
+    const crc = crc32(data);
+    const local = Buffer.alloc(30 + name.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    name.copy(local, 30);
+    locals.push(local, data);
+    const central = Buffer.alloc(46 + name.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    name.copy(central, 46);
+    centrals.push(central);
+    offset += local.length + data.length;
+  }
+  const centralSize = centrals.reduce((sum, part) => sum + part.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, eocd]);
+}
 
 function packageDir(extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'platform-check-'));
@@ -50,4 +101,19 @@ test('zip backslash entries fail, clean zip entries pass', () => {
   const ok = platformCheck(zip, { listZipEntries: () => ['pkg/a.md', 'pkg/b.md'] });
   assert.equal(ok.result, 'PASS');
   assert.ok(ok.items.some((item) => item.code === 'ZIP_SEPARATOR_OK'));
+});
+
+test('central-directory parser catches real Windows backslash entries (tar would normalize)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'platform-realzip-'));
+  const badZip = join(dir, 'bad.zip');
+  writeFileSync(badZip, makeZip([{ name: 'pkg\\a.md', data: 'bad' }, { name: 'pkg/b.md', data: 'ok' }]));
+  const bad = platformCheck(badZip);
+  assert.equal(bad.result, 'FAIL');
+  assert.ok(bad.failed.some((item) => item.code === 'E_ZIP_BACKSLASH' && item.count === 1 && item.entries.includes('pkg\\a.md')));
+
+  const cleanZip = join(dir, 'clean.zip');
+  writeFileSync(cleanZip, makeZip([{ name: 'pkg/a.md', data: 'ok' }, { name: 'pkg/b.md', data: 'ok' }]));
+  const clean = platformCheck(cleanZip);
+  assert.equal(clean.result, 'PASS');
+  assert.ok(clean.items.some((item) => item.code === 'ZIP_SEPARATOR_OK'));
 });
