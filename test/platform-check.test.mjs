@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -57,15 +57,30 @@ function makeZip(entries) {
   return Buffer.concat([...locals, ...centrals, eocd]);
 }
 
-function packageDir(extra = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'platform-check-'));
+function packageDir(extra = {}, skillDescription = 'A clean demo skill for taxonomy checks and platform validation.', skillExtra = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'platform-check-'));
+  const skillName = skillExtra.name || 'demo-skill';
+  const dir = join(root, skillName);
+  mkdirSync(dir);
   writeFileSync(join(dir, 'package.json'), JSON.stringify({
     name: 'demo-skill',
     version: '1.0.0',
     description: 'A clean demo package.',
     ...extra,
   }), 'utf8');
-  writeFileSync(join(dir, 'SKILL.md'), '---\nname: demo-skill\ndisplay_name: Demo\ndescription: A clean demo skill.\n---\n\n# Demo\n', 'utf8');
+  const fields = {
+    name: skillName,
+    display_name: 'Demo',
+    display_name_en: 'Demo',
+    description: skillDescription,
+    description_zh: skillDescription,
+    description_en: skillDescription,
+    version: '1.0.0',
+    author: 'test',
+    ...skillExtra,
+  };
+  const front = Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join('\n');
+  writeFileSync(join(dir, 'SKILL.md'), `---\n${front}\n---\n\n# Demo\n`, 'utf8');
   return dir;
 }
 
@@ -81,6 +96,39 @@ test('too-long platform field fails with E_FIELD_LENGTH', () => {
   const report = platformCheck(dir);
   assert.equal(report.result, 'FAIL');
   assert.ok(report.failed.some((item) => item.code === 'E_FIELD_LENGTH' && item.platform === 'npm'));
+});
+
+test('xiaping description boundary: 50/300 pass, 49/301 fail; no xiaping title check', () => {
+  const ok = platformCheck(packageDir({}, 'x'.repeat(50)));
+  assert.equal(ok.result, 'PASS', 'length 50');
+  const atMax = platformCheck(packageDir({}, 'x'.repeat(300)));
+  assert.ok(!atMax.failed.some((item) => item.platform === 'xiaping' && item.field === 'description'), '300 must not fail xiaping');
+  for (const length of [49, 301]) {
+    const bad = platformCheck(packageDir({}, 'x'.repeat(length)));
+    assert.equal(bad.result, 'FAIL', `length ${length}`);
+    assert.ok(bad.failed.some((item) => item.code === 'E_FIELD_LENGTH' && item.platform === 'xiaping' && item.field === 'description'));
+  }
+  assert.ok(!platformCheck(packageDir({}, 'x'.repeat(50))).items.some((item) => item.platform === 'xiaping' && item.field === 'title'));
+});
+
+test('TRAE boundary: name 20/21 and description 200/201', () => {
+  const ok = platformCheck(packageDir({}, 'x'.repeat(200), { name: 'x'.repeat(20) }));
+  assert.equal(ok.result, 'PASS', '20/200');
+  const longName = platformCheck(packageDir({}, 'x'.repeat(200), { name: 'x'.repeat(21) }));
+  assert.equal(longName.result, 'FAIL');
+  assert.ok(longName.failed.some((item) => item.platform === 'trae' && item.field === 'name'));
+  const longDesc = platformCheck(packageDir({}, 'x'.repeat(201), { name: 'x'.repeat(20) }));
+  assert.equal(longDesc.result, 'FAIL');
+  assert.ok(longDesc.failed.some((item) => item.platform === 'trae' && item.field === 'description'));
+});
+
+test('WorkBuddy character limits are warnings, not FAIL; bilingual fields/dir name still required', () => {
+  const warn = platformCheck(packageDir({}, 'A clean demo skill for taxonomy checks and platform validation.', { display_name: 'x'.repeat(81) }));
+  assert.equal(warn.result, 'PASS');
+  assert.ok(warn.items.some((item) => item.level === 'WARN' && item.code === 'W_WORKBUDDY_FIELD_LENGTH'));
+  const missing = platformCheck(packageDir({}, 'A clean demo skill for taxonomy checks and platform validation.', { description_en: '' }));
+  assert.equal(missing.result, 'FAIL');
+  assert.ok(missing.failed.some((item) => item.code === 'E_WORKBUDDY_FIELDS'));
 });
 
 test('internal words / absolute paths fail with an explicit item', () => {
