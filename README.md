@@ -28,7 +28,7 @@ DSH 插件上架 / 发布 / 撤回助手：发现、检查、生成 entry、开 
 ## 安装
 
 ```bash
-dsh plugin install_bundle --target npm:dsh-publish-helper
+dsh plugin --profile web add dsh-publish-helper
 ```
 
 装完重启 DSH。第一次使用前在终端完成一次认证，插件会自动读取，不需要手填 token：
