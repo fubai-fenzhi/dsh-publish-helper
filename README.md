@@ -4,6 +4,7 @@ DSH 插件上架 / 发布 / 撤回助手：发现、检查、生成 entry、开 
 
 ## 最近更新
 
+- **0.26.0** · 2026-12-22 · `platform_check` 与 procedures 技能脚本统一 I-45 口径：WorkBuddy 8 必填仅当 SKILL 显式声明 WorkBuddy 字段或 `platforms` 含 `workbuddy` 时强验；新增可选 `platforms`；zip 解包后校验字段/敏感词；无 `package.json` 技能目录改 SKIP_NPM_FIELDS；W51 v2 15 目录 + 15 zip 对拍 0 差异。
 - **0.25.2** · 2026-12-16 · 平台硬限纠偏：虾评 description **50–300**（49/301 FAIL、50/300 PASS）、无 title；TRAE name **≤20** / description **≤200**；WorkBuddy 字符上限未公布 → **只告警不 FAIL**（保留 zip≤3MB、双语字段、目录名=name）；字段项补 `field`。
 - **0.25.1** · 2026-12-13 · `platform_check` zip 分隔符改为**中央目录解析**（不再用 `tar -tf`，Windows tar 会把 `` 归一成 `/` 造成假 PASS）；补真实 bad/clean zip 回归测试（5 条）。
 - **0.25.0** · 2026-12-13 · 新增 `platform_check(dir)`：扫 zip 反斜杠、npm/WorkBuddy/虾评/TRAE 字段长度、内部词/敏感词；修 `gate_check` role_boundary：`temporaryTakeover=true` 且 `handoff` 非空时放行（D-058 代执行例外）。
