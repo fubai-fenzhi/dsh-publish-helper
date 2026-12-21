@@ -451,13 +451,14 @@ export function apply(ctx, rawConfig) {
 
   ctx.tools.register({
     name: 'platform_check',
-    description: 'Check a package directory or zip for cross-platform publishing: backslash zip entries, per-platform field lengths (npm/WorkBuddy/虾评/TRAE), and internal/sensitive words. Read-only; returns PASS/FAIL with a list.',
+    description: 'Check a package directory or zip for cross-platform publishing: backslash zip entries, per-platform field lengths (npm/WorkBuddy/虾评/TRAE), and internal/sensitive words. WorkBuddy required fields are enforced only when the SKILL declares WorkBuddy fields (display_name etc.) or platforms includes workbuddy. Read-only; returns PASS/FAIL with a list.',
     parameters: objectSchema({
       dir: { type: 'string', description: 'Absolute package directory or .zip path.' },
+      platforms: { type: 'array', items: { type: 'string' }, description: 'Optional target platforms, e.g. ["workbuddy"]; forces WorkBuddy required-field checks.' },
     }, ['dir']),
     output: textOutput,
     async execute(args) {
-      const report = platformCheck(String(args.dir ?? '').trim());
+      const report = platformCheck(String(args.dir ?? '').trim(), { platforms: Array.isArray(args.platforms) ? args.platforms : [] });
       return { text: platformCheckText(report) };
     },
     presentCall: present('检查多平台包'),
