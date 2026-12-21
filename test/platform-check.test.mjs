@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { platformCheck } from '../lib/platform-check.mjs';
+
+const SKILL_SCRIPT = fileURLToPath(new URL('../../dsh-procedures/skills/platform-publish/scripts/platform_check.mjs', import.meta.url));
+const V2_DIR = fileURLToPath(new URL('../../coordination/exports/workbuddy/v2', import.meta.url));
 
 function crc32(buffer) {
   let crc = 0xffffffff;
@@ -84,6 +88,29 @@ function packageDir(extra = {}, skillDescription = 'A clean demo skill for taxon
   return dir;
 }
 
+function skillDirWithFields(fields) {
+  const root = mkdtempSync(join(tmpdir(), 'platform-check-fields-'));
+  const dir = join(root, 'demo-skill');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    name: 'demo-skill',
+    version: '1.0.0',
+    description: 'A clean demo package.',
+  }), 'utf8');
+  const front = Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join('\n');
+  writeFileSync(join(dir, 'SKILL.md'), `---\n${front}\n---\n\n# Demo\n`, 'utf8');
+  return dir;
+}
+
+function skillOnlyDir(fields) {
+  const root = mkdtempSync(join(tmpdir(), 'platform-check-skillonly-'));
+  const dir = join(root, 'demo-skill');
+  mkdirSync(dir);
+  const front = Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join('\n');
+  writeFileSync(join(dir, 'SKILL.md'), `---\n${front}\n---\n\n# Demo\n`, 'utf8');
+  return dir;
+}
+
 test('clean package directory passes and reports zip separator/field checks', () => {
   const report = platformCheck(packageDir());
   assert.equal(report.result, 'PASS');
@@ -129,6 +156,100 @@ test('WorkBuddy character limits are warnings, not FAIL; bilingual fields/dir na
   const missing = platformCheck(packageDir({}, 'A clean demo skill for taxonomy checks and platform validation.', { description_en: '' }));
   assert.equal(missing.result, 'FAIL');
   assert.ok(missing.failed.some((item) => item.code === 'E_WORKBUDDY_FIELDS'));
+});
+
+test('WorkBuddy required fields enforced only on explicit markers or target platform (npm/DSH skill no false FAIL)', () => {
+  const clean = 'A clean demo skill for taxonomy checks and platform validation.';
+  const plain = skillDirWithFields({ name: 'demo-skill', description: clean, version: '1.0.0' });
+  const skipped = platformCheck(plain);
+  assert.equal(skipped.result, 'PASS');
+  assert.ok(skipped.items.some((item) => item.code === 'SKIP_WORKBUDDY_FIELDS'));
+
+  const forced = platformCheck(plain, { platforms: ['WorkBuddy'] });
+  assert.equal(forced.result, 'FAIL');
+  const fields = forced.failed.filter((item) => item.code === 'E_WORKBUDDY_FIELDS').map((item) => item.message.split('：').pop());
+  for (const field of ['display_name', 'display_name_en', 'description_zh', 'description_en', 'author']) assert.ok(fields.includes(field), field);
+  assert.ok(!fields.includes('name') && !fields.includes('description') && !fields.includes('version'));
+
+  const full = { name: 'demo-skill', description: clean, version: '1.0.0', display_name: 'Demo', display_name_en: 'Demo', description_zh: clean, description_en: clean, author: 'test' };
+  assert.equal(platformCheck(skillDirWithFields(full)).result, 'PASS', 'explicit markers -> 8 fields present');
+  const noDescription = platformCheck(skillDirWithFields({ ...full, description: '' }));
+  assert.equal(noDescription.result, 'FAIL');
+  assert.ok(noDescription.failed.some((item) => item.code === 'E_WORKBUDDY_FIELDS' && item.message.endsWith('：description')));
+});
+
+test('WorkBuddy skill directory without package.json skips npm fields (no false E_NO_PACKAGE_JSON)', () => {
+  const clean = 'A clean demo skill for taxonomy checks and platform validation.';
+  const dir = skillOnlyDir({ name: 'demo-skill', description: clean, version: '1.0.0' });
+  const report = platformCheck(dir);
+  assert.equal(report.result, 'PASS');
+  assert.ok(report.items.some((item) => item.code === 'SKIP_NPM_FIELDS'));
+  assert.ok(!report.failed.some((item) => item.code === 'E_NO_PACKAGE_JSON'));
+});
+
+test('parity: publish-helper platformCheck vs procedures skill script', { skip: !existsSync(SKILL_SCRIPT) }, async () => {
+  const { platformCheck: skillCheck } = await import(pathToFileURL(SKILL_SCRIPT).href);
+  const clean = 'A clean demo skill for taxonomy checks and platform validation.';
+  const fixtures = {
+    plain: skillDirWithFields({ name: 'demo-skill', description: clean, version: '1.0.0' }),
+    noPackageJson: skillOnlyDir({ name: 'demo-skill', description: clean, version: '1.0.0' }),
+    full: skillDirWithFields({ name: 'demo-skill', description: clean, version: '1.0.0', display_name: 'Demo', display_name_en: 'Demo', description_zh: clean, description_en: clean, author: 'test' }),
+    missingDesc: skillDirWithFields({ name: 'demo-skill', version: '1.0.0', display_name: 'Demo', display_name_en: 'Demo', description_zh: clean, description_en: clean, author: 'test' }),
+  };
+  for (const [name, dir] of Object.entries(fixtures)) {
+    for (const platforms of [[], ['workbuddy']]) {
+      const a = platformCheck(dir, { platforms });
+      const b = skillCheck(dir, { platforms });
+      assert.equal(a.result, b.result, `${name} ${JSON.stringify(platforms)} result`);
+      const aFields = a.failed.filter((item) => item.code === 'E_WORKBUDDY_FIELDS').map((item) => item.message.split('：').pop()).sort();
+      const bFields = b.failed.filter((item) => item.code === 'E_WORKBUDDY_FIELDS').map((item) => item.message.split('：').pop()).sort();
+      assert.deepEqual(aFields, bFields, `${name} ${JSON.stringify(platforms)} WorkBuddy fields`);
+    }
+  }
+});
+
+test('parity: zip fields + sensitive words are checked like the skill script', async () => {
+  const { platformCheck: skillCheck } = await import(pathToFileURL(SKILL_SCRIPT).href);
+  const clean = 'A clean demo skill for taxonomy checks and platform validation.';
+  const dir = mkdtempSync(join(tmpdir(), 'platform-zip-fields-'));
+  const longName = 'x'.repeat(21);
+  const good = join(dir, 'long-name-skill.zip');
+  writeFileSync(good, makeZip([
+    { name: `${longName}/SKILL.md`, data: `---\nname: ${longName}\ndescription: ${clean}\nversion: 1.0.0\n---\n` },
+    { name: `${longName}/README.md`, data: 'clean\n' },
+  ]));
+  const a = platformCheck(good);
+  const b = skillCheck(good);
+  assert.equal(a.result, b.result, 'trae.name overflow agrees');
+  assert.equal(a.result, 'FAIL');
+  assert.ok(a.failed.some((item) => item.platform === 'trae' && item.field === 'name'));
+
+  const leaky = join(dir, 'leaky.zip');
+  writeFileSync(leaky, makeZip([
+    { name: 'demo-skill/SKILL.md', data: `---\nname: demo-skill\ndescription: ${clean}\nversion: 1.0.0\n---\n\ncookie: ${'SESS' + 'DATA'} leaked\n` },
+  ]));
+  const c = platformCheck(leaky);
+  const d = skillCheck(leaky);
+  assert.equal(c.result, d.result, 'sensitive word in zip agrees');
+  assert.equal(c.result, 'FAIL');
+  assert.ok(c.failed.some((item) => item.code === 'E_SENSITIVE_TOKEN'));
+});
+
+test('parity: W51 WorkBuddy v2 batch dirs + zips agree 15/15', { skip: !existsSync(SKILL_SCRIPT) || !existsSync(V2_DIR) }, async () => {
+  const { platformCheck: skillCheck } = await import(pathToFileURL(SKILL_SCRIPT).href);
+  const dirs = [];
+  for (const name of readdirSync(V2_DIR)) {
+    const inner = join(V2_DIR, name, name);
+    if (existsSync(inner) && statSync(inner).isDirectory()) dirs.push(inner);
+  }
+  const zips = readdirSync(V2_DIR).filter((name) => name.endsWith('.zip')).map((name) => join(V2_DIR, name));
+  assert.equal(dirs.length, 15, 'v2 dirs');
+  assert.equal(zips.length, 15, 'v2 zips');
+  for (const target of [...dirs, ...zips]) {
+    const a = platformCheck(target);
+    const b = skillCheck(target);
+    assert.equal(a.result, b.result, `${target}: helper=${a.result} script=${b.result}`);
+  }
 });
 
 test('internal words / absolute paths fail with an explicit item', () => {
