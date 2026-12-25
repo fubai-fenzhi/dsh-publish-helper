@@ -24,7 +24,7 @@ import { assertReleaseAllowed, authorizationLine } from './lib/release-gate.mjs'
 import { prepareManifest } from './lib/manifest.mjs';
 import { DEFAULT_SUBMISSIONS_REPO, reviewPullRequest, submitPackage } from './lib/submissions.mjs';
 import { DEFAULT_REGISTRY_REPO, forkAndOpenPr, generateEntry } from './lib/publish.mjs';
-import { ensureRepo, getLogin, uploadFiles } from './lib/repo.mjs';
+import { ensureRepo, getLogin, repoNameFor, uploadFiles } from './lib/repo.mjs';
 import { probeNpmToken, probeToken } from './lib/token.mjs';
 
 export const name = 'dsh-publish-helper';
@@ -644,7 +644,7 @@ export function apply(ctx, rawConfig) {
     description: 'Create a GitHub repository (if missing) and upload a local package directory through the API. Uses the resolved GitHub token (gh auth token / GH_TOKEN / config).',
     parameters: objectSchema({
       dir: { type: 'string', description: 'Absolute local package directory.' },
-      repo: { type: 'string', description: 'Repository name; defaults to package.json name.' },
+      repo: { type: 'string', description: 'Repository name or owner/name (owner must be the signed-in account); defaults to package.json repository name or package name.' },
       description: { type: 'string', description: 'Repository description.' },
       private: { type: 'boolean', description: 'Create a private repository.' },
     }, ['dir']),
@@ -654,8 +654,8 @@ export function apply(ctx, rawConfig) {
       if (!token) throw new Error('run gh auth login, or save a GitHub token first');
       const directory = String(args.dir);
       const pkg = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
-      const name = args.repo ?? pkg.name;
       const login = await getLogin({ token });
+      const name = repoNameFor({ repo: args.repo, pkg, login });
       const created = await ensureRepo({
         token,
         owner: login,
